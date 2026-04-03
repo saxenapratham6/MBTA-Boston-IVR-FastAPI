@@ -53,6 +53,8 @@ class RegisterPhoneRequest(BaseModel):
 
 class ActivateCardRequest(BaseModel):
     Phone: str
+    card_number: Optional[str] = None
+    transit_id: Optional[str] = None
     confirm: Optional[bool] = True
 
 class HistoryRequest(BaseModel):
@@ -105,6 +107,7 @@ MOCK_DATABASE = {
         "name": "Sarah Smith",
         "registered": True,
         "card_status": "activated",
+        "card_number": "32",
         "card_balance": 150.00,
         "account_number": "ACC-2024-001",
         "transit_id": "TID-5551234",
@@ -132,6 +135,7 @@ MOCK_DATABASE = {
         "name": "Satwik Mazumdar",
         "registered": True,
         "card_status": "suspended",
+        "card_number": "48",
         "card_balance": 450.75,
         "account_number": "ACC-2024-002",
         "transit_id": "TID-5559876",
@@ -159,6 +163,7 @@ MOCK_DATABASE = {
         "name": "Juan Pablo",
         "registered": True,
         "card_status": "not_activated",
+        "card_number": "",
         "card_balance": 32.00,
         "account_number": "ACC-2024-003",
         "transit_id": "TID-5554321",
@@ -181,6 +186,7 @@ MOCK_DATABASE = {
         "name": "Maria Garcia",
         "registered": True,
         "card_status": "pending_activation",
+        "card_number": "82",
         "card_balance": 0.00,
         "account_number": "ACC-2024-004",
         "transit_id": "TID-5558765",
@@ -198,7 +204,8 @@ MOCK_DATABASE = {
     "4378684836": {
         "name": "Alireza Daghighfarsoodeh",
         "registered": True,
-        "card_status": "pending_activation",
+        "card_status": "not_activated",
+        "card_number": "",
         "card_balance": 0.00,
         "account_number": "ACC-2024-005",
         "transit_id": "TID-5552468",
@@ -217,6 +224,7 @@ MOCK_DATABASE = {
         "name": "Test User",
         "registered": True,
         "card_status": "activated",
+        "card_number": "12",
         "card_balance": 75.50,
         "account_number": "ACC-2024-006",
         "transit_id": "TID-5556789",
@@ -565,6 +573,7 @@ def activate_card(request: ActivateCardRequest):
     Activate a user's transit card (transactional action).
     Changes card status from 'not_activated' or 'pending_activation' to 'activated'.
     """
+    log("Activate card request: " + str(request))
     phone = request.Phone.strip()
     
     if phone not in MOCK_DATABASE:
