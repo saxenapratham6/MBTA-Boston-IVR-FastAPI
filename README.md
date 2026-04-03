@@ -4,6 +4,7 @@ A FastAPI server for handling Interactive Voice Response (IVR) system calls for 
 
 ## Features
 
+### Account Management
 - **Phone Number Lookup**: Check if a phone number is registered
 - **Card Verification**: Verify users by card number or transit ID
 - **Account Verification**: Secure verification using account number and AAC/PIN
@@ -12,6 +13,15 @@ A FastAPI server for handling Interactive Voice Response (IVR) system calls for 
 - **Speech-Optimized Responses**: Formatted outputs for natural voice reading
 - **Conversational Insights**: Smart history tidbits ("I see you recently purchased...")
 - **Phone Registration**: Link new phone numbers to existing accounts
+
+### MBTA Transit Information (NEW)
+- **Real-Time Predictions**: Get live arrival/departure times for any MBTA route or stop
+- **Schedule Lookup**: Query scheduled departure times for planning trips
+- **Service Alerts**: Check current delays, disruptions, and service changes
+- **Route Information**: Browse all MBTA routes (subway, bus, commuter rail, ferry)
+- **Stop Finder**: Find stops and stations on specific routes
+- **Natural Language Support**: Use stop names like "Park Street" or route names like "Red Line"
+- **IVR-Optimized**: All responses formatted for natural speech output
 
 ## Setup
 
@@ -296,6 +306,192 @@ Register a new phone number to an existing account after verification.
 }
 ```
 
+---
+
+## MBTA Transit API Endpoints
+
+The server now includes real-time MBTA transit information endpoints powered by the MBTA V3 API. These endpoints allow the IVR system to provide live transit updates, schedules, and service alerts.
+
+### 8. Get Real-Time Predictions
+**POST** `/mbta/predictions`
+
+Get real-time arrival/departure predictions for MBTA transit.
+
+**Natural Language Support**: You can use stop names like "Park Street" or route names like "Red Line" instead of IDs.
+
+```json
+{
+  "stop": "Park Street",
+  "route": "Red Line",
+  "direction_id": 1,
+  "limit": 5
+}
+```
+
+**Or using IDs:**
+```json
+{
+  "stop": "place-pktrm",
+  "route": "Red",
+  "limit": 5
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 3,
+  "message_for_ivr": "I found 3 upcoming arrivals. Red Line at Park Street is arriving in 2 minutes. Red Line at Park Street is arriving in 8 minutes. Red Line at Park Street is arriving in 14 minutes.",
+  "predictions": [...],
+  "spoken_predictions": [
+    "Red Line at Park Street is arriving in 2 minutes",
+    "Red Line at Park Street is arriving in 8 minutes",
+    "Red Line at Park Street is arriving in 14 minutes"
+  ],
+  "raw_data": {...}
+}
+```
+
+**Supported Stop Names:**
+- "South Station", "North Station", "Park Street", "Downtown Crossing"
+- "Government Center", "Harvard", "Kendall MIT", "Davis", "Alewife"
+- "Back Bay", "Ruggles", "Forest Hills", "Oak Grove", "Wonderland"
+
+**Supported Route Names:**
+- "Red Line" / "Red", "Orange Line" / "Orange", "Blue Line" / "Blue"
+- "Green Line B" / "Green B", "Green Line C" / "Green C", etc.
+
+### 9. Get Schedules
+**POST** `/mbta/schedules`
+
+Get scheduled departure times for MBTA transit.
+
+```json
+{
+  "stop": "South Station",
+  "route": "Red Line",
+  "direction_id": 0,
+  "date": "2024-04-03",
+  "min_time": "08:00",
+  "max_time": "10:00",
+  "limit": 10
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 10,
+  "message_for_ivr": "I found 10 scheduled departures. Red Line departs at 8:05 AM. Red Line departs at 8:15 AM...",
+  "schedules": [...],
+  "spoken_schedules": [
+    "Red Line departs at 8:05 AM",
+    "Red Line departs at 8:15 AM",
+    "Red Line departs at 8:25 AM"
+  ],
+  "raw_data": {...}
+}
+```
+
+### 10. Get Service Alerts
+**POST** `/mbta/alerts`
+
+Get current MBTA service alerts, delays, and disruptions.
+
+```json
+{
+  "route": "Orange Line",
+  "route_type": "1",
+  "severity": "7,8,9,10"
+}
+```
+
+**Route Types:**
+- `0` = Light Rail (Green Line)
+- `1` = Heavy Rail (Red, Orange, Blue)
+- `2` = Commuter Rail
+- `3` = Bus
+- `4` = Ferry
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 2,
+  "message_for_ivr": "There are 2 active alerts. High priority alert: Orange Line experiencing delays. Alert: Shuttle buses replacing service.",
+  "alerts": [...],
+  "spoken_alerts": [
+    "High priority alert: Orange Line experiencing delays",
+    "Alert: Shuttle buses replacing service"
+  ],
+  "raw_data": {...}
+}
+```
+
+**Response (No Alerts):**
+```json
+{
+  "success": true,
+  "count": 0,
+  "message_for_ivr": "There are no active service alerts at this time. All services are running normally.",
+  "alerts": [],
+  "raw_data": {...}
+}
+```
+
+### 11. Get Routes
+**POST** `/mbta/routes`
+
+List MBTA routes by type.
+
+```json
+{
+  "route_type": "1"
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 4,
+  "message_for_ivr": "I found 4 subway routes: Red Line, Orange Line, Blue Line, Mattapan Trolley",
+  "routes": [...],
+  "route_names": ["Red Line", "Orange Line", "Blue Line", "Mattapan Trolley"],
+  "raw_data": {...}
+}
+```
+
+### 12. Get Stops
+**POST** `/mbta/stops`
+
+Get stops and stations on a specific route.
+
+```json
+{
+  "route": "Red Line",
+  "location_type": "1"
+}
+```
+
+**Location Types:**
+- `0` = Stop/Platform
+- `1` = Station (parent station)
+
+**Response:**
+```json
+{
+  "success": true,
+  "count": 22,
+  "message_for_ivr": "I found 22 stops: Alewife, Davis, Porter, Harvard, Central, Kendall/MIT, Charles/MGH, Park Street...",
+  "stops": [...],
+  "stop_names": ["Alewife", "Davis", "Porter", "Harvard", ...],
+  "raw_data": {...}
+}
+```
+
 ## Demo-Ready Features
 
 ### ✅ All Demo Requirements Supported
@@ -565,6 +761,123 @@ User: "Yes"
 IVR: "Perfect! I'll use your Work Card. How much would you like to add?"
 ```
 
+### Scenario 8: MBTA Transit Query - Real-Time Predictions
+
+**User calls from:** 999-888-7777
+
+```
+IVR: "Welcome to Transit Services. I see you're calling from 999, 888, 7777. 
+      Is this Sarah Smith?"
+
+User: "Yes"
+
+IVR: "Great! Your account is active with a balance of 150 dollars. How can I 
+      help you today?"
+
+User: "When is the next Red Line train at Park Street?"
+
+IVR: "Let me check the real-time predictions for you. I found 3 upcoming 
+      arrivals. Red Line at Park Street is arriving in 2 minutes. Red Line 
+      at Park Street is arriving in 8 minutes. Red Line at Park Street is 
+      arriving in 14 minutes. Is there anything else I can help you with?"
+
+User: "Are there any delays on the Red Line?"
+
+IVR: "Checking current service alerts. There are no active service alerts at 
+      this time. All services are running normally. Your Red Line train should 
+      arrive on schedule."
+```
+
+### Scenario 9: MBTA Transit Query - Schedule and Route Info
+
+**User calls from:** 713-498-0217
+
+```
+IVR: "Welcome to Transit Services. I see you're calling from 713, 498, 0217. 
+      Is this Juan Pablo?"
+
+User: "Yes"
+
+IVR: "I notice your card has not been activated yet. You purchased a card 
+      2 weeks ago with a balance of 32 dollars. How can I help you today?"
+
+User: "What stops are on the Orange Line?"
+
+IVR: "I found 20 stops on the Orange Line: Oak Grove, Malden Center, Wellington, 
+      Assembly, Sullivan Square, Community College, North Station, Haymarket, 
+      State, Downtown Crossing, Chinatown, Tufts Medical Center, Back Bay, 
+      Massachusetts Avenue, Ruggles, and more. Would you like me to continue?"
+
+User: "No, that's good. What time does the Orange Line run?"
+
+IVR: "The Orange Line typically runs from approximately 5 AM to 1 AM on weekdays. 
+      Would you like me to check the specific schedule for a particular stop?"
+
+User: "Actually, can you activate my card?"
+
+IVR: "Absolutely! To activate your card, I'll need to verify your account. 
+      Please provide your account number."
+```
+
+### Scenario 10: Combined Account + Transit Query
+
+**User calls from:** 602-807-3088
+
+```
+IVR: "Welcome to Transit Services. I see you're calling from 602, 807, 3088. 
+      Is this Satwik Mazumdar?"
+
+User: "Yes"
+
+IVR: "I see there's an issue with your account. Your account is currently 
+      suspended due to multiple failed PIN attempts. For security reasons, 
+      you'll need to speak with a customer service representative. However, 
+      I can still help you with transit information. How can I assist you?"
+
+User: "Are there any delays on the Blue Line?"
+
+IVR: "Let me check current service alerts for the Blue Line. There are no 
+      active service alerts at this time. The Blue Line is running normally. 
+      To resolve your account suspension, would you like me to transfer you 
+      to a customer service representative?"
+
+User: "Yes, please"
+
+IVR: "I'm connecting you now. Please have your account number ACC-2024-002 
+      and a valid photo ID ready."
+```
+
+### Scenario 11: Multi-Route Transit Planning
+
+**User calls from:** New caller (not registered)
+
+```
+IVR: "Welcome to Transit Services. I don't see a registered account for this 
+      phone number. I can still help you with transit information. How can I 
+      assist you today?"
+
+User: "I need to get from South Station to Harvard"
+
+IVR: "Let me help you with that. From South Station, you can take the Red Line 
+      inbound. Let me check the next trains. I found 3 upcoming arrivals at 
+      South Station. Red Line is arriving in 3 minutes. Red Line is arriving 
+      in 9 minutes. Red Line is arriving in 15 minutes. The trip to Harvard 
+      takes approximately 15 minutes. Would you like me to check for any 
+      service alerts on the Red Line?"
+
+User: "Yes"
+
+IVR: "There are no active service alerts at this time. All services are running 
+      normally. Your journey should be smooth. Is there anything else I can 
+      help you with?"
+
+User: "No, thank you"
+
+IVR: "You're welcome! If you'd like to create an account for faster service 
+      and to manage your transit card, please visit our website or call back 
+      with your transit card information. Have a great trip!"
+```
+
 ## Test Phone Numbers
 
 | Phone Number | Name | Status | Balance | Notes |
@@ -625,6 +938,125 @@ Once the server is running, visit:
 7. **Comprehensive Error Handling**: Clear error messages for all scenarios
 8. **Security**: Account verification with AAC/PIN for sensitive operations
 9. **History Tracking**: Spoken history entries for easy voice playback
+10. **Real-Time Transit Data**: Live MBTA predictions, schedules, and alerts
+11. **Natural Language Support**: Use friendly names like "Park Street" instead of IDs
+12. **Speech-Optimized Transit Info**: All MBTA responses formatted for voice output
+
+## Using MBTA Endpoints with AI Assistants
+
+The MBTA endpoints are designed to work seamlessly with AI assistants (like Claude) in IVR systems. Here's how to integrate them:
+
+### AI Assistant Configuration
+
+When configuring your AI assistant's HTTP tools, add these MBTA endpoints:
+
+**Base URL**: Your server URL (e.g., `https://your-ngrok-url.ngrok.io` or `http://localhost:8000`)
+
+**Available Tools**:
+1. **mbta_predictions** - POST `/mbta/predictions`
+   - Use for: "When is the next train?", "What time does the bus arrive?"
+   - Required: At least one of `stop` or `route`
+   
+2. **mbta_schedules** - POST `/mbta/schedules`
+   - Use for: "What's the schedule?", "When does the last train leave?"
+   - Required: At least one of `stop` or `route`
+   
+3. **mbta_alerts** - POST `/mbta/alerts`
+   - Use for: "Are there any delays?", "What service alerts are active?"
+   - Optional filters: `route`, `stop`, `route_type`, `severity`
+   
+4. **mbta_routes** - POST `/mbta/routes`
+   - Use for: "What subway lines are there?", "Show me bus routes"
+   - Optional filters: `route_type`, `stop`
+   
+5. **mbta_stops** - POST `/mbta/stops`
+   - Use for: "What stops are on the Red Line?", "Find stations"
+   - Optional filters: `route`, `location_type`
+
+### Example AI Assistant Prompt
+
+```
+You are a helpful IVR assistant for a Boston transit system. You can help users with:
+
+1. Account Management: Check balances, add funds, activate cards, view history
+2. Transit Information: Real-time predictions, schedules, alerts, routes, and stops
+
+When users ask about transit:
+- Use natural language: "Park Street" instead of "place-pktrm"
+- Use friendly route names: "Red Line" instead of "Red"
+- Always read the message_for_ivr field for speech output
+- Combine multiple queries when helpful (e.g., check predictions AND alerts)
+
+For account operations, always verify identity first using phone lookup.
+```
+
+### Example AI Tool Calls
+
+**User asks: "When is the next Red Line train at Park Street?"**
+
+AI calls:
+```json
+POST /mbta/predictions
+{
+  "stop": "Park Street",
+  "route": "Red Line",
+  "limit": 3
+}
+```
+
+AI reads response: "I found 3 upcoming arrivals. Red Line at Park Street is arriving in 2 minutes..."
+
+**User asks: "Are there any delays on the Orange Line?"**
+
+AI calls:
+```json
+POST /mbta/alerts
+{
+  "route": "Orange Line"
+}
+```
+
+AI reads response: "There are no active service alerts at this time. All services are running normally."
+
+**User asks: "What stops are on the Blue Line?"**
+
+AI calls:
+```json
+POST /mbta/stops
+{
+  "route": "Blue Line",
+  "location_type": "1"
+}
+```
+
+AI reads response: "I found 12 stops: Wonderland, Revere Beach, Beachmont..."
+
+### Combining Account + Transit Queries
+
+The AI can seamlessly handle both account management and transit queries in the same conversation:
+
+```
+User: "Check my balance"
+AI: Calls /users/lookup → "Your balance is 150 dollars"
+
+User: "When is the next train at Park Street?"
+AI: Calls /mbta/predictions → "Red Line arriving in 2 minutes"
+
+User: "Add 50 dollars to my account"
+AI: Calls /users/verify-account → /users/add-funds → "Payment processed"
+```
+
+### Rate Limits
+
+- **Without MBTA API key**: 20 requests/minute
+- **With MBTA API key**: 1,000 requests/minute
+- To add an API key, set the `MBTA_API_KEY` environment variable
+
+### MBTA API Documentation
+
+For more details on the MBTA V3 API:
+- Official Docs: https://api-v3.mbta.com/docs/swagger/index.html
+- API Portal: https://www.mbta.com/developers/v3-api
 
 ## Development
 

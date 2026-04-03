@@ -1,11 +1,23 @@
 from fastapi import FastAPI, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 import uvicorn
+import httpx
+from mbta_api import (
+    MBTAAPIClient,
+    format_prediction_for_speech,
+    format_alert_for_speech,
+    format_schedule_for_speech,
+    POPULAR_STOPS,
+    ROUTE_IDS
+)
 
 app = FastAPI(title="Transit IVR API", version="1.0.0")
+
+# Initialize MBTA API client
+mbta_client = MBTAAPIClient()
 
 app.add_middleware(
     CORSMiddleware,
@@ -47,6 +59,35 @@ class HistoryRequest(BaseModel):
     Phone: str
     history_type: str = Field(..., description="call, purchase, or travel")
     limit: Optional[int] = 10
+
+class MBTAPredictionsRequest(BaseModel):
+    stop: Optional[str] = Field(None, description="Stop ID (e.g., 'place-pktrm' for Park Street) or stop name")
+    route: Optional[str] = Field(None, description="Route ID (e.g., 'Red', 'Orange', 'Green-B') or route name")
+    direction_id: Optional[int] = Field(None, description="Direction: 0 or 1")
+    limit: Optional[int] = Field(5, description="Max number of predictions to return")
+
+class MBTASchedulesRequest(BaseModel):
+    stop: Optional[str] = Field(None, description="Stop ID or stop name")
+    route: Optional[str] = Field(None, description="Route ID or route name")
+    direction_id: Optional[int] = Field(None, description="Direction: 0 or 1")
+    date: Optional[str] = Field(None, description="Date in YYYY-MM-DD format")
+    min_time: Optional[str] = Field(None, description="Minimum time in HH:MM format")
+    max_time: Optional[str] = Field(None, description="Maximum time in HH:MM format")
+    limit: Optional[int] = Field(10, description="Max number of schedules to return")
+
+class MBTARoutesRequest(BaseModel):
+    route_type: Optional[str] = Field(None, description="Route type: 0=Light Rail, 1=Heavy Rail, 2=Commuter Rail, 3=Bus, 4=Ferry")
+    stop: Optional[str] = Field(None, description="Filter routes by stop ID or name")
+
+class MBTAStopsRequest(BaseModel):
+    route: Optional[str] = Field(None, description="Filter stops by route ID or name")
+    location_type: Optional[str] = Field(None, description="0=stop/platform, 1=station")
+
+class MBTAAlertsRequest(BaseModel):
+    route: Optional[str] = Field(None, description="Filter alerts by route ID or name")
+    stop: Optional[str] = Field(None, description="Filter alerts by stop ID or name")
+    route_type: Optional[str] = Field(None, description="Route type: 0=Light Rail, 1=Heavy Rail, 2=CR, 3=Bus, 4=Ferry")
+    severity: Optional[str] = Field(None, description="Filter by severity (0-10)")
 
 class UserResponse(BaseModel):
     Phone: str
@@ -250,13 +291,22 @@ def read_root():
         "version": "1.0.0",
         "status": "operational",
         "endpoints": {
-            "lookup": "/users/lookup",
-            "verify_card": "/users/verify-card",
-            "verify_account": "/users/verify-account",
-            "add_funds": "/users/add-funds",
-            "history": "/users/history",
-            "register_phone": "/users/register-phone",
-            "activate_card": "/users/activate-card"
+            "account_management": {
+                "lookup": "/users/lookup",
+                "verify_card": "/users/verify-card",
+                "verify_account": "/users/verify-account",
+                "add_funds": "/users/add-funds",
+                "history": "/users/history",
+                "register_phone": "/users/register-phone",
+                "activate_card": "/users/activate-card"
+            },
+            "mbta_transit": {
+                "predictions": "/mbta/predictions",
+                "schedules": "/mbta/schedules",
+                "routes": "/mbta/routes",
+                "stops": "/mbta/stops",
+                "alerts": "/mbta/alerts"
+            }
         }
     }
 
@@ -632,6 +682,322 @@ def register_phone(request: RegisterPhoneRequest):
 @app.get("/health")
 def health_check():
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+
+# ============================================================================
+# MBTA TRANSIT API ENDPOINTS
+# ============================================================================
+
+def normalize_stop_name(stop_input: str) -> str:
+    """Convert stop name to stop ID if needed"""
+    if stop_input and not stop_input.startswith("place-"):
+        normalized = stop_input.lower().strip()
+        return POPULAR_STOPS.get(normalized, stop_input)
+    return stop_input
+
+def normalize_route_name(route_input: str) -> str:
+    """Convert route name to route ID if needed"""
+    if route_input:
+        normalized = route_input.lower().strip()
+        return ROUTE_IDS.get(normalized, route_input)
+    return route_input
+
+@app.post("/mbta/predictions")
+async def get_mbta_predictions(request: MBTAPredictionsRequest):
+    """
+    Get real-time MBTA arrival/departure predictions.
+    Use this to answer questions like 'When is the next Red Line train at Park Street?'
+    """
+    try:
+        # Normalize stop and route names
+        stop = normalize_stop_name(request.stop) if request.stop else None
+        route = normalize_route_name(request.route) if request.route else None
+        
+        if not stop and not route:
+            raise HTTPException(
+                status_code=400,
+                detail="At least one filter (stop or route) is required for predictions"
+            )
+        
+        # Call MBTA API
+        result = await mbta_client.get_predictions(
+            stop=stop,
+            route=route,
+            direction_id=str(request.direction_id) if request.direction_id is not None else None,
+            include="stop,route,trip",
+            limit=request.limit
+        )
+        
+        # Format for IVR
+        data = result.get("data", [])
+        included = result.get("included", [])
+        
+        if not data:
+            return {
+                "success": True,
+                "count": 0,
+                "message_for_ivr": "There are no predictions available at this time. The service may not be running or there are no upcoming arrivals.",
+                "predictions": [],
+                "raw_data": result
+            }
+        
+        # Format predictions for speech
+        spoken_predictions = []
+        for pred in data[:request.limit]:
+            spoken = format_prediction_for_speech(pred, included)
+            spoken_predictions.append(spoken)
+        
+        count = len(spoken_predictions)
+        message = f"I found {count} upcoming arrival{'s' if count != 1 else ''}. " + ". ".join(spoken_predictions[:3])
+        
+        return {
+            "success": True,
+            "count": count,
+            "message_for_ivr": message,
+            "predictions": data,
+            "spoken_predictions": spoken_predictions,
+            "raw_data": result
+        }
+    
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"MBTA API error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching predictions: {str(e)}")
+
+@app.post("/mbta/schedules")
+async def get_mbta_schedules(request: MBTASchedulesRequest):
+    """
+    Get MBTA scheduled arrival/departure times.
+    Use this for questions like 'What is the Red Line schedule?' or 'When does the last train leave?'
+    """
+    try:
+        # Normalize stop and route names
+        stop = normalize_stop_name(request.stop) if request.stop else None
+        route = normalize_route_name(request.route) if request.route else None
+        
+        if not stop and not route:
+            raise HTTPException(
+                status_code=400,
+                detail="At least one filter (stop or route) is required for schedules"
+            )
+        
+        # Call MBTA API
+        result = await mbta_client.get_schedules(
+            stop=stop,
+            route=route,
+            direction_id=str(request.direction_id) if request.direction_id is not None else None,
+            date=request.date,
+            min_time=request.min_time,
+            max_time=request.max_time,
+            include="stop,route,trip",
+            limit=request.limit,
+            sort="departure_time"
+        )
+        
+        # Format for IVR
+        data = result.get("data", [])
+        included = result.get("included", [])
+        
+        if not data:
+            return {
+                "success": True,
+                "count": 0,
+                "message_for_ivr": "No schedules found for your query. Please try different parameters.",
+                "schedules": [],
+                "raw_data": result
+            }
+        
+        # Format schedules for speech
+        spoken_schedules = []
+        for sched in data[:request.limit]:
+            spoken = format_schedule_for_speech(sched, included)
+            spoken_schedules.append(spoken)
+        
+        count = len(spoken_schedules)
+        message = f"I found {count} scheduled departure{'s' if count != 1 else ''}. " + ". ".join(spoken_schedules[:5])
+        
+        return {
+            "success": True,
+            "count": count,
+            "message_for_ivr": message,
+            "schedules": data,
+            "spoken_schedules": spoken_schedules,
+            "raw_data": result
+        }
+    
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"MBTA API error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching schedules: {str(e)}")
+
+@app.post("/mbta/routes")
+async def get_mbta_routes(request: MBTARoutesRequest):
+    """
+    Get MBTA routes.
+    Use this for questions like 'What subway lines are there?' or 'Show me all bus routes.'
+    """
+    try:
+        # Normalize stop name
+        stop = normalize_stop_name(request.stop) if request.stop else None
+        
+        # Call MBTA API
+        result = await mbta_client.get_routes(
+            route_type=request.route_type,
+            stop=stop,
+            sort="long_name"
+        )
+        
+        # Format for IVR
+        data = result.get("data", [])
+        
+        if not data:
+            return {
+                "success": True,
+                "count": 0,
+                "message_for_ivr": "No routes found for your query.",
+                "routes": [],
+                "raw_data": result
+            }
+        
+        # Format routes for speech
+        route_names = []
+        for route in data:
+            attrs = route.get("attributes", {})
+            name = attrs.get("long_name") or attrs.get("short_name", "Unknown route")
+            route_names.append(name)
+        
+        count = len(route_names)
+        route_type_name = {
+            "0": "light rail",
+            "1": "subway",
+            "2": "commuter rail",
+            "3": "bus",
+            "4": "ferry"
+        }.get(request.route_type, "transit")
+        
+        message = f"I found {count} {route_type_name} route{'s' if count != 1 else ''}: " + ", ".join(route_names[:10])
+        
+        return {
+            "success": True,
+            "count": count,
+            "message_for_ivr": message,
+            "routes": data,
+            "route_names": route_names,
+            "raw_data": result
+        }
+    
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"MBTA API error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching routes: {str(e)}")
+
+@app.post("/mbta/stops")
+async def get_mbta_stops(request: MBTAStopsRequest):
+    """
+    Get MBTA stops and stations.
+    Use this for questions like 'What stops are on the Red Line?' or 'Find stations near me.'
+    """
+    try:
+        # Normalize route name
+        route = normalize_route_name(request.route) if request.route else None
+        
+        # Call MBTA API
+        result = await mbta_client.get_stops(
+            route=route,
+            location_type=request.location_type,
+            sort="name"
+        )
+        
+        # Format for IVR
+        data = result.get("data", [])
+        
+        if not data:
+            return {
+                "success": True,
+                "count": 0,
+                "message_for_ivr": "No stops found for your query.",
+                "stops": [],
+                "raw_data": result
+            }
+        
+        # Format stops for speech
+        stop_names = []
+        for stop in data:
+            attrs = stop.get("attributes", {})
+            name = attrs.get("name", "Unknown stop")
+            stop_names.append(name)
+        
+        count = len(stop_names)
+        message = f"I found {count} stop{'s' if count != 1 else ''}: " + ", ".join(stop_names[:15])
+        
+        return {
+            "success": True,
+            "count": count,
+            "message_for_ivr": message,
+            "stops": data,
+            "stop_names": stop_names,
+            "raw_data": result
+        }
+    
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"MBTA API error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching stops: {str(e)}")
+
+@app.post("/mbta/alerts")
+async def get_mbta_alerts(request: MBTAAlertsRequest):
+    """
+    Get current MBTA service alerts and delays.
+    Use this for questions like 'Are there any delays on the Orange Line?' or 'What alerts are active?'
+    """
+    try:
+        # Normalize stop and route names
+        stop = normalize_stop_name(request.stop) if request.stop else None
+        route = normalize_route_name(request.route) if request.route else None
+        
+        # Call MBTA API
+        result = await mbta_client.get_alerts(
+            route=route,
+            stop=stop,
+            route_type=request.route_type,
+            severity=request.severity,
+            datetime_filter="NOW",
+            sort="-severity"
+        )
+        
+        # Format for IVR
+        data = result.get("data", [])
+        
+        if not data:
+            return {
+                "success": True,
+                "count": 0,
+                "message_for_ivr": "There are no active service alerts at this time. All services are running normally.",
+                "alerts": [],
+                "raw_data": result
+            }
+        
+        # Format alerts for speech
+        spoken_alerts = []
+        for alert in data:
+            spoken = format_alert_for_speech(alert)
+            spoken_alerts.append(spoken)
+        
+        count = len(spoken_alerts)
+        message = f"There {'is' if count == 1 else 'are'} {count} active alert{'s' if count != 1 else ''}. " + ". ".join(spoken_alerts[:3])
+        
+        return {
+            "success": True,
+            "count": count,
+            "message_for_ivr": message,
+            "alerts": data,
+            "spoken_alerts": spoken_alerts,
+            "raw_data": result
+        }
+    
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=f"MBTA API error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error fetching alerts: {str(e)}")
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
